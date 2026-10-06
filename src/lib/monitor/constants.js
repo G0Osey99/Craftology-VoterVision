@@ -6,7 +6,7 @@ export const FLUSH_INTERVAL_MS = 100;
 export const FLUSH_BATCH_SIZE = 50;
 export const BILLING_POLL_MS = 3 * 60 * 1000;
 export const RETENTION_INTERVAL_MS = 60 * 60 * 1000;
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SKIP_HTTP_PATHS = new Set(['/', '/health', '/live', '/ready']);
 

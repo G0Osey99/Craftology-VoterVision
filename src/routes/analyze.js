@@ -159,6 +159,7 @@ export default async function analyzeRoutes(fastify) {
       model: modelResult.model,
       latencyMs: modelResult.latencyMs || (Date.now() - start),
       error: modelResult.error || null,
+      outcome: deriveSemanticOutcome(modelResult),
       attempts: modelResult.attempts,
       usage: modelResult.usage,
       queueWaitMs,
@@ -314,6 +315,7 @@ export default async function analyzeRoutes(fastify) {
       model: modelResult.model,
       latencyMs: modelResult.latencyMs || (Date.now() - start),
       error: modelResult.error || null,
+      outcome: deriveSemanticOutcome(modelResult),
       attempts: modelResult.attempts,
       usage: modelResult.usage,
       queueWaitMs,
@@ -527,6 +529,19 @@ async function persistClassifiedFailedVote(fastify, request, {
 
 function getQueueKey(request) {
   return request.user?.id || request.license?.id || request.headers.hwid || request.ip;
+}
+
+/**
+ * Semantic vote outcome for monitor accounting — what the model *said about
+ * the vote* (success / already_voted / processing / interference / failure /
+ * unknown, or a classify category). Null when the call itself failed, so the
+ * dashboard can separate backend errors from vote outcomes.
+ */
+function deriveSemanticOutcome(modelResult) {
+  if (modelResult.error || !modelResult.parsed) return null;
+  const parsed = modelResult.parsed;
+  const outcome = parsed.outcome || parsed.category;
+  return typeof outcome === 'string' && outcome ? outcome.slice(0, 64) : null;
 }
 
 function summarizeAttempts(attempts = []) {

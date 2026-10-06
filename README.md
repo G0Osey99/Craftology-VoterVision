@@ -107,8 +107,10 @@ Licensed `/analyze` requests run **in parallel** per queue key (license id / HWI
 | `PORT`                              | No       | Server port (default: 3000)                                      |
 | `OLLAMA_URL`                        | No       | Ollama fallback URL (default: `http://localhost:11434`)          |
 | `VISION_CACHE_TTL_MS`               | No       | Response cache TTL in ms (default: 30000)                        |
-| `VISION_TIMEOUT_MS`                 | No       | Default provider timeout in ms (default: 20000)                  |
+| `VISION_TIMEOUT_MS`                 | No       | Default per-attempt provider timeout in ms (default: 12000)      |
 | `DEEPINFRA_TIMEOUT_MS`              | No       | DeepInfra request timeout in ms (default: `VISION_TIMEOUT_MS`)   |
+| `VISION_CASCADE_DEADLINE_MS`        | No       | Hard budget for the whole provider cascade (default: 50000)      |
+| `VISION_MIN_ATTEMPT_MS`             | No       | Skip remaining providers when less budget than this remains (default: 3000) |
 | `VISION_GLOBAL_CONCURRENCY`         | No       | Max concurrent model runs **all tenants** on this process (default: 4096; `0`/`-1` = unlimited) |
 | `VISION_QUEUE_MAX_PENDING_PER_USER` | No       | Fallback max in-flight per key when tier unknown (default: 128)   |
 | `VISION_QUEUE_TIMEOUT_MS`           | No       | Max wait for a global slot before `503` (default: 30000)          |

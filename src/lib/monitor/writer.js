@@ -15,9 +15,12 @@ function minuteBucket(ts) {
   return Math.floor(ts / 60000) * 60000;
 }
 
+let statementsDb = null;
+
 function ensureStatements() {
-  if (insertLog) return;
   const db = getDb();
+  if (insertLog && statementsDb === db) return;
+  statementsDb = db;
   insertLog = db.prepare(`
     INSERT INTO app_logs (ts, level, msg, request_id, task, provider, model, license_id, error, payload)
     VALUES (@ts, @level, @msg, @request_id, @task, @provider, @model, @license_id, @error, @payload)
@@ -43,10 +46,10 @@ function ensureStatements() {
   insertVision = db.prepare(`
     INSERT INTO vision_events (
       ts, task, success, cached, provider, model, latency_ms, error, attempts_json,
-      license_id, prompt_tokens, completion_tokens, queue_wait_ms, request_id
+      license_id, prompt_tokens, completion_tokens, queue_wait_ms, request_id, outcome
     ) VALUES (
       @ts, @task, @success, @cached, @provider, @model, @latency_ms, @error, @attempts_json,
-      @license_id, @prompt_tokens, @completion_tokens, @queue_wait_ms, @request_id
+      @license_id, @prompt_tokens, @completion_tokens, @queue_wait_ms, @request_id, @outcome
     )
   `);
   insertBilling = db.prepare(`

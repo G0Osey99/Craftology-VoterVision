@@ -5,7 +5,7 @@ import { stringifySafe, truncate } from './monitor/redact.js';
 const OLLAMA_BASE = process.env.OLLAMA_URL || 'http://localhost:11434';
 const MODEL_PREFIX = 'moondream';
 let resolvedModelName = 'moondream2'; // fallback; overwritten once Ollama confirms the real name
-const TIMEOUT_MS = parseInt(process.env.VISION_TIMEOUT_MS, 10) || 20000;
+const TIMEOUT_MS = parseInt(process.env.VISION_TIMEOUT_MS, 10) || 12000;
 const CACHE_TTL_MS = parseInt(process.env.VISION_CACHE_TTL_MS, 10) || 30000;
 const CACHE_MAX_ENTRIES = parseInt(process.env.VISION_CACHE_MAX_ENTRIES, 10) || 500;
 
@@ -243,6 +243,9 @@ export async function queryModel(prompt, screenshotB64, task, signal) {
       request_excerpt: stringifySafe({ model: resolvedModelName, task }),
     });
     if (err.name === 'TimeoutError' || err.name === 'AbortError') {
+      if (signal?.aborted) {
+        return { error: 'client_aborted', message: 'Client disconnected during Ollama request', fallback: true };
+      }
       // Timeout does not imply model is unavailable; keep readiness state as-is.
       return { error: 'timeout', message: `moondream2 did not respond within ${requestTimeoutMs}ms`, fallback: true };
     }

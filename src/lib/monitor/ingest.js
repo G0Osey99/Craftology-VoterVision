@@ -84,6 +84,7 @@ export function recordVisionEvent({
   model,
   latencyMs,
   error,
+  outcome,
   attempts,
   licenseId,
   usage,
@@ -99,6 +100,10 @@ export function recordVisionEvent({
     model: model || null,
     latency_ms: latencyMs || 0,
     error: error || null,
+    // Semantic vote outcome reported by the model on successful calls
+    // (success / already_voted / processing / interference / failure / ...).
+    // Distinct from `error`, which tracks backend/model failures.
+    outcome: outcome || null,
     attempts_json: attempts ? truncate(stringifySafe(attempts), 4000) : null,
     license_id: licenseId || null,
     prompt_tokens: usage?.prompt_tokens ?? null,

@@ -141,7 +141,8 @@ function migrate(database) {
       prompt_tokens INTEGER,
       completion_tokens INTEGER,
       queue_wait_ms INTEGER,
-      request_id TEXT
+      request_id TEXT,
+      outcome TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_vision_ts ON vision_events(ts DESC);
     CREATE INDEX IF NOT EXISTS idx_vision_task_ts ON vision_events(task, ts DESC);
@@ -192,6 +193,13 @@ function migrate(database) {
     );
     CREATE INDEX IF NOT EXISTS idx_sessions_exp ON staff_sessions(expires_at);
   `);
+
+  // v2: semantic vote outcome (success/already_voted/processing/...) for
+  // successful vision calls — additive, nullable, so old rows keep working.
+  const visionColumns = database.prepare('PRAGMA table_info(vision_events)').all().map((c) => c.name);
+  if (!visionColumns.includes('outcome')) {
+    database.exec('ALTER TABLE vision_events ADD COLUMN outcome TEXT');
+  }
 
   ensureFts(database, 'app_logs', 'app_logs_fts', ['msg', 'error', 'payload', 'task', 'provider', 'model']);
   ensureFts(database, 'network_calls', 'network_calls_fts', ['url', 'error', 'request_excerpt', 'response_excerpt', 'service', 'model', 'task']);

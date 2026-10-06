@@ -206,6 +206,10 @@ export function queryVision(query) {
     where.push('success = @success');
     params.success = parseInt(query.success, 10);
   }
+  if (query.outcome) {
+    where.push('outcome = @outcome');
+    params.outcome = String(query.outcome);
+  }
   if (query.license_id) {
     where.push('license_id = @license_id');
     params.license_id = String(query.license_id);
@@ -271,10 +275,14 @@ export function queryOverview(query) {
     LIMIT 8000
   `).all(from, to).map((r) => r.latency_ms).filter((n) => Number.isFinite(n));
 
+  // `fail` counts backend/model errors (timeout, parse_failed, client abort,
+  // queue reject, ...) — NOT vote outcomes. Semantic vote outcomes live in
+  // the `outcome` column, aggregated separately below.
   const vision = db.prepare(`
     SELECT
       COUNT(*) AS total,
       SUM(success) AS success,
+      SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) AS backend_errors,
       SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) AS fail,
       SUM(cached) AS cached,
       AVG(latency_ms) AS avg_latency
@@ -291,6 +299,34 @@ export function queryOverview(query) {
     FROM vision_events
     WHERE ts BETWEEN ? AND ?
     GROUP BY task
+    ORDER BY total DESC
+  `).all(from, to);
+
+  // Distribution of model-reported vote outcomes across successful calls.
+  // Rows without an outcome (older rows, non-vote tasks) are excluded.
+  const visionOutcomes = db.prepare(`
+    SELECT outcome, COUNT(*) AS total
+    FROM vision_events
+    WHERE ts BETWEEN ? AND ? AND success = 1 AND outcome IS NOT NULL
+    GROUP BY outcome
+    ORDER BY total DESC
+  `).all(from, to);
+
+  const byTaskOutcome = db.prepare(`
+    SELECT task, outcome, COUNT(*) AS total
+    FROM vision_events
+    WHERE ts BETWEEN ? AND ? AND success = 1 AND outcome IS NOT NULL
+    GROUP BY task, outcome
+    ORDER BY task, total DESC
+  `).all(from, to);
+
+  // Breakdown of backend errors by error code (timeout, parse_failed,
+  // client_aborted, cascade_deadline, queue_*, ...).
+  const visionErrorBreakdown = db.prepare(`
+    SELECT COALESCE(error, 'unknown') AS error, COUNT(*) AS total
+    FROM vision_events
+    WHERE ts BETWEEN ? AND ? AND success = 0
+    GROUP BY error
     ORDER BY total DESC
   `).all(from, to);
 
@@ -359,6 +395,9 @@ export function queryOverview(query) {
     },
     vision,
     byTask,
+    visionOutcomes,
+    byTaskOutcome,
+    visionErrorBreakdown,
     byProvider,
     network,
     recentErrors,

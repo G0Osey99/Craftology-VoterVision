@@ -11,8 +11,17 @@ import { stringifySafe, truncate } from './monitor/redact.js';
 
 const DEEPINFRA_BASE_URL = process.env.DEEPINFRA_BASE_URL || 'https://api.deepinfra.com/v1/openai';
 const DEEPINFRA_API_KEY = process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN || '';
-const TIMEOUT_MS = parseInt(process.env.VISION_TIMEOUT_MS, 10) || 20000;
+const TIMEOUT_MS = parseInt(process.env.VISION_TIMEOUT_MS, 10) || 12000;
 const DEEPINFRA_TIMEOUT_MS = parseInt(process.env.DEEPINFRA_TIMEOUT_MS, 10) || TIMEOUT_MS;
+/**
+ * Hard budget for the whole provider cascade. Attempts are clamped to the
+ * remaining budget and providers are skipped once it is (nearly) exhausted,
+ * so a request never outlives the Electron client's own timeout.
+ * Worst case: 4 DeepInfra models x 12s = 48s, then Ollama is skipped (<3s left).
+ */
+const CASCADE_DEADLINE_MS = parseInt(process.env.VISION_CASCADE_DEADLINE_MS, 10) || 50000;
+/** Don't bother starting an attempt with less budget than this. */
+const MIN_ATTEMPT_MS = parseInt(process.env.VISION_MIN_ATTEMPT_MS, 10) || 3000;
 const CACHE_TTL_MS = parseInt(process.env.VISION_CACHE_TTL_MS, 10) || 30000;
 const CACHE_MAX_ENTRIES = parseInt(process.env.VISION_CACHE_MAX_ENTRIES, 10) || 500;
 /** Skip DeepInfra models that recently failed hard (timeout / unavailable / rate limit). */
@@ -271,6 +280,7 @@ export async function analyzeWithProviderFallback({ prompt, screenshot, task, pa
 
   const attempts = [];
   let lastError = null;
+  const deadlineAt = Date.now() + CASCADE_DEADLINE_MS;
 
   for (const provider of getProviders()) {
     const start = Date.now();
@@ -281,6 +291,21 @@ export async function analyzeWithProviderFallback({ prompt, screenshot, task, pa
         fallback: true,
         attempts,
       };
+    }
+
+    const remainingMs = deadlineAt - Date.now();
+    if (remainingMs < MIN_ATTEMPT_MS) {
+      const skipped = {
+        provider: provider.provider,
+        model: provider.model,
+        error: 'skipped_deadline',
+        message: `Skipping ${provider.model}: cascade deadline (${CASCADE_DEADLINE_MS}ms) nearly exhausted`,
+        latencyMs: 0,
+      };
+      attempts.push(skipped);
+      // Keep the real model error (if any) as the reported cascade error.
+      if (!lastError) lastError = skipped;
+      continue;
     }
 
     if (isProviderUnhealthy(provider.provider, provider.model)) {
@@ -312,22 +337,34 @@ export async function analyzeWithProviderFallback({ prompt, screenshot, task, pa
     }
 
     try {
-      const modelResult = await queryProvider(provider, prompt, screenshot, task, signal);
+      // Clamp the attempt to the remaining cascade budget (providers still
+      // apply their own per-attempt timeout on top — the effective timeout
+      // is the smaller of the two).
+      const attemptSignal = timeoutSignal(remainingMs, signal);
+      const modelResult = await queryProvider(provider, prompt, screenshot, task, attemptSignal);
       const latencyMs = modelResult.latencyMs ?? (Date.now() - start);
 
       if (modelResult.error) {
+        // Providers only see the combined signal — if they report a client
+        // abort but the request signal is alive, it was the cascade budget.
+        const attemptError = modelResult.error === 'client_aborted' && !signal?.aborted
+          ? 'cascade_deadline'
+          : modelResult.error;
         const failed = {
           provider: provider.provider,
           model: provider.model,
-          error: modelResult.error,
+          error: attemptError,
           message: modelResult.message,
           latencyMs,
         };
         attempts.push(failed);
-        setProviderState(provider.provider, provider.model, {
-          lastErrorAt: Date.now(),
-          lastError: modelResult.error,
-        });
+        // Client aborts / cascade-budget aborts are not a model health signal.
+        if (attemptError !== 'client_aborted' && attemptError !== 'cascade_deadline') {
+          setProviderState(provider.provider, provider.model, {
+            lastErrorAt: Date.now(),
+            lastError: attemptError,
+          });
+        }
         lastError = failed;
         continue;
       }
@@ -370,7 +407,16 @@ export async function analyzeWithProviderFallback({ prompt, screenshot, task, pa
       enforceCacheLimit();
       return success;
     } catch (err) {
-      const error = err.name === 'TimeoutError' || err.name === 'AbortError' ? 'timeout' : 'model_unavailable';
+      const aborted = err.name === 'TimeoutError' || err.name === 'AbortError';
+      // Distinguish why the attempt was aborted: the client hung up, the
+      // overall cascade deadline fired, or the per-attempt timeout fired.
+      const error = aborted
+        ? (signal?.aborted
+          ? 'client_aborted'
+          : Date.now() >= deadlineAt - 100
+            ? 'cascade_deadline'
+            : 'timeout')
+        : 'model_unavailable';
       const failed = {
         provider: provider.provider,
         model: provider.model,
@@ -379,10 +425,13 @@ export async function analyzeWithProviderFallback({ prompt, screenshot, task, pa
         latencyMs: Date.now() - start,
       };
       attempts.push(failed);
-      setProviderState(provider.provider, provider.model, {
-        lastErrorAt: Date.now(),
-        lastError: error,
-      });
+      // Client aborts / cascade-budget aborts say nothing about model health.
+      if (error !== 'client_aborted' && error !== 'cascade_deadline') {
+        setProviderState(provider.provider, provider.model, {
+          lastErrorAt: Date.now(),
+          lastError: error,
+        });
+      }
       lastError = failed;
     }
   }

@@ -494,9 +494,9 @@
           <div class="sub">p95 ${fmtMs(http.p95)} · max ${fmtMs(http.max_latency)}</div>
         </div>
         <div class="kpi">
-          <div class="label">Vision success</div>
+          <div class="label">Vision calls OK</div>
           <div class="value">${fmtNum(overview.vision?.success || 0)}</div>
-          <div class="sub">${fmtNum(overview.vision?.fail || 0)} failed · ${fmtNum(overview.vision?.cached || 0)} cached</div>
+          <div class="sub">${fmtNum(overview.vision?.backend_errors ?? overview.vision?.fail ?? 0)} backend errors · ${fmtNum(overview.vision?.cached || 0)} cached</div>
         </div>
         <div class="kpi">
           <div class="label">Queue</div>
@@ -578,8 +578,8 @@
       { name: 'Avg ms', color: '#f0b429', points: latPoints },
     ], { formatY: (v) => `${Math.round(v)}ms` });
     drawChart(document.getElementById('chart-err'), [
-      { name: 'Success', color: '#3ee0b0', points: okPoints },
-      { name: 'Fail', color: '#ff6b7a', points: failPoints },
+      { name: 'Call OK', color: '#3ee0b0', points: okPoints },
+      { name: 'Backend error', color: '#ff6b7a', points: failPoints },
     ]);
   }
 
@@ -749,15 +749,44 @@
         limit: '250',
       })}`),
     ]);
+    const outcomesByTask = {};
+    for (const row of overview.byTaskOutcome || []) {
+      (outcomesByTask[row.task] ||= []).push(row);
+    }
     app.innerHTML = shell(`
       <div class="grid-3" style="margin-bottom:12px">
         ${(overview.byTask || []).map((row) => `
           <div class="kpi">
             <div class="label">${esc(row.task || 'unknown')}</div>
             <div class="value">${fmtNum(row.success || 0)}</div>
-            <div class="sub">${fmtNum(row.fail || 0)} fail · avg ${fmtMs(row.avg_latency)}</div>
+            <div class="sub">${fmtNum(row.fail || 0)} backend err · avg ${fmtMs(row.avg_latency)}</div>
           </div>
         `).join('') || '<div class="empty">No task breakdown yet</div>'}
+      </div>
+      <div class="grid-2" style="margin-bottom:12px">
+        <div class="card">
+          <h3>Vote outcomes (model-reported, successful calls)</h3>
+          ${(overview.visionOutcomes || []).map((row) => `
+            <div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
+              <div>${badge(row.outcome === 'failure' || row.outcome === 'interference' ? 'warn' : 'ok')} ${esc(row.outcome)}</div>
+              <div class="mono">${fmtNum(row.total)}</div>
+            </div>
+          `).join('') || '<div class="empty">No outcomes recorded yet</div>'}
+          ${Object.entries(outcomesByTask).map(([task, rows]) => `
+            <div class="sub" style="padding:6px 0;border-bottom:1px solid var(--line)">
+              <span class="mono">${esc(task)}</span>: ${rows.map((r) => `${esc(r.outcome)} ${fmtNum(r.total)}`).join(' · ')}
+            </div>
+          `).join('')}
+        </div>
+        <div class="card">
+          <h3>Backend errors (call never produced a result)</h3>
+          ${(overview.visionErrorBreakdown || []).map((row) => `
+            <div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
+              <div>${badge('error')} <span class="mono">${esc(row.error)}</span></div>
+              <div class="mono">${fmtNum(row.total)}</div>
+            </div>
+          `).join('') || '<div class="empty">No backend errors</div>'}
+        </div>
       </div>
       ${filterBar(`
         ${selectField('task', 'Task', state.facets.tasks || [])}
@@ -777,7 +806,7 @@
               <tr class="clickable" data-expand="vis-${row.id}">
                 <td class="mono">${esc(fmtAgo(row.ts))}</td>
                 <td class="mono">${esc(row.task || '')}</td>
-                <td>${row.success ? badge('ok') : badge('error')} ${esc(row.error || (row.cached ? 'cached' : 'ok'))}</td>
+                <td>${row.success ? badge('ok') : badge('error')} ${esc(row.error || row.outcome || (row.cached ? 'cached' : 'ok'))}</td>
                 <td class="mono">${esc(fmtMs(row.latency_ms))}</td>
                 <td class="mono">${esc(row.provider || '')} ${esc(row.model || '')}</td>
                 <td class="mono">${esc((row.prompt_tokens || 0) + (row.completion_tokens || 0) || '')}</td>
